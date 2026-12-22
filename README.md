@@ -16,14 +16,26 @@ Every 5 minutes the integration checks whether RainViewer has published a new ra
 
 ### Via HACS (recommended)
 
-1. In Home Assistant open **HACS → Integrations**.
-2. Click the three-dot menu **⋮** in the top-right corner and choose **Custom repositories**.
-3. Paste `https://github.com/astrophil583/HASS-RainRadarIntegration` and select category **Integration**, then click **Add**.
-4. Search for **Rain Radar Alert** in HACS and click **Download**.
-5. Restart Home Assistant.
-6. Go to **Settings → Devices & Services → Add integration** and search for **Rain Radar Alert**.
+1. Open the repository in HACS, confirm adding it if asked, and click **Download**:
 
-Future updates will appear directly in the HACS interface — click **Update** and restart.
+   [![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=astrophil583&repository=HASS-RainRadarIntegration&category=integration)
+
+2. Restart Home Assistant.
+3. Add the integration:
+
+   [![Set up Rain Radar Alert.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=rain_radar_alert)
+
+<details>
+<summary>The buttons do not work?</summary>
+
+1. In HACS, click the three-dot menu **⋮** in the top-right corner and choose **Custom repositories**.
+2. Paste `https://github.com/astrophil583/HASS-RainRadarIntegration`, select the type **Integration** and click **Add**.
+3. Search for **Rain Radar Alert**, click **Download** and restart Home Assistant.
+4. Go to **Settings → Devices & Services → Add integration** and search for **Rain Radar Alert**.
+
+</details>
+
+Future updates will appear in Home Assistant: click **Update** and restart.
 
 ### Manual
 
