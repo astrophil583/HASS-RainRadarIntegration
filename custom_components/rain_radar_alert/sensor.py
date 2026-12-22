@@ -60,7 +60,7 @@ SENSOR_DESCRIPTIONS: tuple[RainRadarSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         arrival_estimate=True,
-        # Speed of the rain area; None when it is not heading here
+        # Speed of the rain area; None when not heading here or already overhead
         value_fn=lambda data: data.approach_speed_kmh,
     ),
     RainRadarSensorDescription(

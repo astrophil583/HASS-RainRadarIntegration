@@ -45,7 +45,9 @@ def test_scan():
     assert result.max_dbz == 30
     assert not radar.scan(rain, 256, 256, 58, KPP, 31).is_raining
     assert not radar.scan(rain, 256, 256, 20, KPP, 0).is_raining
-    assert radar.scan(rain, 290, 256, 58, KPP, 0).nearest_km == 0
+    overhead = radar.scan(rain, 290, 256, 58, KPP, 0)
+    assert overhead.nearest_km == 0
+    assert overhead.bearing_deg is None
 
 
 def moving(vx, vy):

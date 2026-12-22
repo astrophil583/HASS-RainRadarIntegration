@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- When rain is already overhead, bearing and approach speed are now unknown instead of showing meaningless values. The speed and direction of the rain remain available as attributes of the ETA sensor.
+
 ## 2.0.0
 
 **Rain Radar is now Rain Radar Alert, and must be set up again.** The internal identifier changed from `rain_radar` to `rain_radar_alert`. Follow [Upgrading from 1.x](README.md#upgrading-from-1x-rain-radar).

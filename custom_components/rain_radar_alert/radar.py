@@ -185,10 +185,12 @@ def scan(
     if nearest is None:
         return Scan()
     dist_px = math.sqrt(nearest[0])
+    # Closer than one pixel means overhead: the rest is quantisation error,
+    # so the rain has no meaningful direction either.
+    overhead = dist_px < 1.0
     return Scan(
-        # Closer than one pixel means overhead: the rest is quantisation error.
-        nearest_km=0.0 if dist_px < 1.0 else dist_px * kpp,
-        bearing_deg=_bearing(nearest[1], nearest[2]),
+        nearest_km=0.0 if overhead else dist_px * kpp,
+        bearing_deg=None if overhead else _bearing(nearest[1], nearest[2]),
         max_dbz=float(strongest - ECHO_OFFSET),
     )
 

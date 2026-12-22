@@ -16,17 +16,23 @@ Every 5 minutes the integration checks whether RainViewer has published a new ra
 
 ### Via HACS (recommended)
 
-1. Open the repository in HACS, confirm adding it if asked, and click **Download**:
+1. **Install.** Open the repository in HACS, confirm adding it if asked, and click **Download** (or **Install**):
 
    [![Open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=astrophil583&repository=HASS-RainRadarIntegration&category=integration)
 
-2. Restart Home Assistant.
-3. Add the integration:
+2. **Restart Home Assistant.**
+3. **Configure — only after steps 1 and 2.** This button does not install anything:
 
    [![Set up Rain Radar Alert.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=rain_radar_alert)
 
 <details>
-<summary>The buttons do not work?</summary>
+<summary>Something not working?</summary>
+
+**"This integration does not support configuration via the UI"**: the integration is not installed yet, or Home Assistant has not been restarted. Go back to step 1.
+
+**HACS still shows the old name "Rain Radar"**: in HACS open **⋮ → Custom repositories**, delete this repository, restart Home Assistant and start again from step 1.
+
+**The buttons do not open your Home Assistant**: do it by hand.
 
 1. In HACS, click the three-dot menu **⋮** in the top-right corner and choose **Custom repositories**.
 2. Paste `https://github.com/astrophil583/HASS-RainRadarIntegration`, select the type **Integration** and click **Add**.
@@ -52,10 +58,9 @@ Future updates will appear in Home Assistant: click **Update** and restart.
 Version 2.0.0 has a new name and a new internal identifier. Home Assistant treats it as a new integration, so it has to be set up again:
 
 1. Note your settings, then delete **Rain Radar** from **Settings → Devices & Services**.
-2. Update from HACS (or copy the new folder). If `custom_components/rain_radar` is still there, delete it.
-3. Restart Home Assistant.
-4. Add **Rain Radar Alert** and enter your settings again. The arrival estimate is off by default: turn it on if you want it.
-5. Check your automations. Entity IDs normally stay the same if you use the same position or tracker and had not renamed them.
+2. Install the new version by following [Installation](#installation) up to the restart. If `custom_components/rain_radar` is still there, delete it before restarting.
+3. Add **Rain Radar Alert** and enter your settings again. The arrival estimate is off by default: turn it on if you want it.
+4. Check your automations. Entity IDs normally stay the same if you use the same position or tracker and had not renamed them.
 
 ---
 
@@ -97,7 +102,7 @@ Each entry creates one device with four entities, plus two when the arrival esti
 | Rain ETA ![BETA](https://img.shields.io/badge/BETA-orange) | `sensor` | min | Estimated minutes until rain reaches your position (arrival estimate only) |
 | Maximum intensity | `sensor` | dBZ | Highest reflectivity value found inside the radius |
 
-Sensors that have no meaningful value return **unknown**: the distance/bearing/intensity sensors when no rain is detected, and the approach/ETA sensors when no rain is expected to reach you within the hour. If the radar image cannot be downloaded, all entities become **unavailable** instead of reporting dry weather.
+Sensors that have no meaningful value return **unknown**: the distance/bearing/intensity sensors when no rain is detected, and the approach/ETA sensors when no rain is expected to reach you within the hour. When rain is already overhead (distance 0 km), bearing and approach speed are **unknown** too. If the radar image cannot be downloaded, all entities become **unavailable** instead of reporting dry weather.
 
 ---
 

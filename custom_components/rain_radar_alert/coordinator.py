@@ -41,7 +41,7 @@ class RainRadarData:
 
     is_raining: bool
     nearest_distance_km: float | None    # None when no rain detected
-    nearest_bearing_deg: float | None    # degrees from N clockwise; None when no rain
+    nearest_bearing_deg: float | None    # degrees from N clockwise; None when dry or overhead
     max_intensity_dbz: float | None      # None when no rain detected
     frame_time: datetime
     # Arrival estimate — left empty when the option is off
@@ -253,6 +253,6 @@ class RainRadarCoordinator(DataUpdateCoordinator[RainRadarData]):
             data.arrival_status = (
                 STATUS_NOT_ARRIVING if data.eta_minutes is None else STATUS_ARRIVING
             )
-        if data.eta_minutes is not None:
+        if data.arrival_status == STATUS_ARRIVING:
             data.approach_speed_kmh = data.motion_speed_kmh
         return data
