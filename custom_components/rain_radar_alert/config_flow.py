@@ -1,4 +1,4 @@
-"""Config flow for Rain Radar integration."""
+"""Config flow for Rain Radar Alert integration."""
 from __future__ import annotations
 
 import asyncio
@@ -158,7 +158,6 @@ class RainRadarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """
 
     VERSION = 1
-    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._location_mode: str = LOCATION_MODE_FIXED
@@ -202,6 +201,7 @@ class RainRadarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 return self.async_create_entry(
+                    # "Rain Radar" keeps the entity IDs used before the 2.0.0 rename.
                     title=f"Rain Radar ({lat:.2f}, {lon:.2f})",
                     data={CONF_LOCATION_MODE: LOCATION_MODE_FIXED, **user_input},
                 )

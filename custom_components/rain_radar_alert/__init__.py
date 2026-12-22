@@ -1,4 +1,4 @@
-"""Rain Radar integration for Home Assistant."""
+"""Rain Radar Alert integration for Home Assistant."""
 from __future__ import annotations
 
 import logging
@@ -17,7 +17,6 @@ from .const import (
     DEFAULT_MIN_INTENSITY,
     DEFAULT_RADIUS,
     DOMAIN,
-    LEGACY_DEFAULT_MIN_INTENSITY,
     LOCATION_MODE_TRACKER,
 )
 from .coordinator import RainRadarCoordinator
@@ -25,28 +24,6 @@ from .coordinator import RainRadarCoordinator
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
-
-
-async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Bring entries created by older releases up to date."""
-    if entry.version > 1:
-        return False
-    if entry.minor_version < 2:
-        # 1.0.0 read dBZ values wrongly, so its default threshold of 10 let weak
-        # echoes through. With correct values the equivalent is the new default.
-        def update(config: dict) -> dict:
-            if config.get(CONF_MIN_INTENSITY) == LEGACY_DEFAULT_MIN_INTENSITY:
-                return {**config, CONF_MIN_INTENSITY: DEFAULT_MIN_INTENSITY}
-            return dict(config)
-
-        hass.config_entries.async_update_entry(
-            entry,
-            # 1.0.0 always had the arrival sensors: keep them.
-            data={**update(entry.data), CONF_ARRIVAL_ESTIMATE: True},
-            options=update(entry.options),
-            minor_version=2,
-        )
-    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

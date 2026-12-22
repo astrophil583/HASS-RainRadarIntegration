@@ -1,6 +1,6 @@
-"""Constants for the Rain Radar integration."""
+"""Constants for the Rain Radar Alert integration."""
 
-DOMAIN = "rain_radar"
+DOMAIN = "rain_radar_alert"
 
 CONF_LATITUDE = "latitude"
 CONF_LONGITUDE = "longitude"
@@ -15,7 +15,6 @@ LOCATION_MODE_TRACKER = "tracker"
 
 DEFAULT_RADIUS = 50         # km
 DEFAULT_MIN_INTENSITY = 0   # dBZ — deliberately cautious: very weak echoes count too
-LEGACY_DEFAULT_MIN_INTENSITY = 10  # default up to 1.0.0
 DEFAULT_ARRIVAL_ESTIMATE = False
 
 UPDATE_INTERVAL_MINUTES = 5

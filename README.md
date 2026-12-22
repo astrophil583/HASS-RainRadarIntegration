@@ -1,4 +1,4 @@
-# Rain Radar
+# <img src="custom_components/rain_radar_alert/brand/icon@2x.png" width="48" align="center" alt=""> Rain Radar Alert
 
 Home Assistant custom integration that detects precipitation near your location using the [RainViewer](https://www.rainviewer.com/api.html) public radar API.
 
@@ -19,19 +19,31 @@ Every 5 minutes the integration checks whether RainViewer has published a new ra
 1. In Home Assistant open **HACS → Integrations**.
 2. Click the three-dot menu **⋮** in the top-right corner and choose **Custom repositories**.
 3. Paste `https://github.com/astrophil583/HASS-RainRadarIntegration` and select category **Integration**, then click **Add**.
-4. Search for **Rain Radar** in HACS and click **Download**.
+4. Search for **Rain Radar Alert** in HACS and click **Download**.
 5. Restart Home Assistant.
-6. Go to **Settings → Devices & Services → Add integration** and search for **Rain Radar**.
+6. Go to **Settings → Devices & Services → Add integration** and search for **Rain Radar Alert**.
 
 Future updates will appear directly in the HACS interface — click **Update** and restart.
 
 ### Manual
 
-1. Copy the `custom_components/rain_radar` folder into your Home Assistant `custom_components` directory.
+1. Copy the `custom_components/rain_radar_alert` folder into your Home Assistant `custom_components` directory.
 2. Restart Home Assistant.
-3. Go to **Settings → Devices & Services → Add integration** and search for **Rain Radar**.
+3. Go to **Settings → Devices & Services → Add integration** and search for **Rain Radar Alert**.
 
 **Requirement:** [Pillow](https://pypi.org/project/Pillow/) ≥ 9.0.0 (installed automatically by HA).
+
+---
+
+## Upgrading from 1.x ("Rain Radar")
+
+Version 2.0.0 has a new name and a new internal identifier. Home Assistant treats it as a new integration, so it has to be set up again:
+
+1. Note your settings, then delete **Rain Radar** from **Settings → Devices & Services**.
+2. Update from HACS (or copy the new folder). If `custom_components/rain_radar` is still there, delete it.
+3. Restart Home Assistant.
+4. Add **Rain Radar Alert** and enter your settings again. The arrival estimate is off by default: turn it on if you want it.
+5. Check your automations. Entity IDs normally stay the same if you use the same position or tracker and had not renamed them.
 
 ---
 

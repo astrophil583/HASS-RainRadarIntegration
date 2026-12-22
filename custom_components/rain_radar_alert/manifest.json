@@ -1,7 +1,7 @@
 {
-  "domain": "rain_radar",
-  "name": "Rain Radar",
-  "version": "1.1.0",
+  "domain": "rain_radar_alert",
+  "name": "Rain Radar Alert",
+  "version": "2.0.0",
   "config_flow": true,
   "documentation": "https://github.com/astrophil583/HASS-RainRadarIntegration",
   "issue_tracker": "https://github.com/astrophil583/HASS-RainRadarIntegration/issues",

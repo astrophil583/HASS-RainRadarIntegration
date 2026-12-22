@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator for Rain Radar."""
+"""DataUpdateCoordinator for Rain Radar Alert."""
 from __future__ import annotations
 
 import asyncio

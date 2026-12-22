@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0
+
+**Rain Radar is now Rain Radar Alert, and must be set up again.** The internal identifier changed from `rain_radar` to `rain_radar_alert`. Follow [Upgrading from 1.x](README.md#upgrading-from-1x-rain-radar).
+
+- New icon, shown by Home Assistant 2026.3 or later.
+- The arrival estimate is off until you enable it.
+
 ## 1.1.0
 
 **Intensity values change.** 1.0.0 misread the radar colours: very weak echoes could be reported as 65 dBZ, and moderate rain as 15 dBZ. Values now follow RainViewer's official palette. If you set your own threshold, or have automations based on intensity, please review them.

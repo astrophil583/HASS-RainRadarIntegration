@@ -4,8 +4,8 @@ import io
 import pytest
 from PIL import Image, ImageDraw
 
-from custom_components.rain_radar import radar
-from custom_components.rain_radar.palette import RAIN_COLORS, SNOW_COLORS
+from custom_components.rain_radar_alert import radar
+from custom_components.rain_radar_alert.palette import RAIN_COLORS, SNOW_COLORS
 
 KPP = 0.87
 

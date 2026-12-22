@@ -2,14 +2,14 @@
   "config": {
     "step": {
       "user": {
-        "title": "Rain Radar – location mode",
-        "description": "How should Rain Radar determine the position to monitor?",
+        "title": "Rain Radar Alert – location mode",
+        "description": "How should Rain Radar Alert determine the position to monitor?",
         "data": {
           "location_mode": "Location mode"
         }
       },
       "fixed": {
-        "title": "Rain Radar – fixed position",
+        "title": "Rain Radar Alert – fixed position",
         "description": "Enter the coordinates of the point to monitor.",
         "data": {
           "latitude": "Latitude",
@@ -25,7 +25,7 @@
         }
       },
       "tracker": {
-        "title": "Rain Radar – device tracker",
+        "title": "Rain Radar Alert – device tracker",
         "description": "Select the device tracker whose live location will be monitored.",
         "data": {
           "device_tracker": "Device tracker",
@@ -49,13 +49,13 @@
       "unknown": "Unexpected error. Check the Home Assistant logs for details."
     },
     "abort": {
-      "already_configured": "A Rain Radar entry for this location is already configured."
+      "already_configured": "A Rain Radar Alert entry for this location is already configured."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Rain Radar options",
+        "title": "Rain Radar Alert options",
         "data": {
           "latitude": "Latitude",
           "longitude": "Longitude",
