@@ -23,10 +23,12 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ARRIVAL_ESTIMATE,
     CONF_DEVICE_TRACKER,
     CONF_LOCATION_MODE,
     CONF_MIN_INTENSITY,
     CONF_RADIUS,
+    DEFAULT_ARRIVAL_ESTIMATE,
     DEFAULT_MIN_INTENSITY,
     DEFAULT_RADIUS,
     DOMAIN,
@@ -79,6 +81,10 @@ def _fixed_schema(defaults: dict[str, Any], hass: HomeAssistant) -> vol.Schema:
                 CONF_MIN_INTENSITY,
                 default=defaults.get(CONF_MIN_INTENSITY, DEFAULT_MIN_INTENSITY),
             ): _INTENSITY_VALIDATOR,
+            vol.Required(
+                CONF_ARRIVAL_ESTIMATE,
+                default=defaults.get(CONF_ARRIVAL_ESTIMATE, DEFAULT_ARRIVAL_ESTIMATE),
+            ): bool,
         }
     )
 
@@ -97,6 +103,10 @@ def _tracker_schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_MIN_INTENSITY,
                 default=defaults.get(CONF_MIN_INTENSITY, DEFAULT_MIN_INTENSITY),
             ): _INTENSITY_VALIDATOR,
+            vol.Required(
+                CONF_ARRIVAL_ESTIMATE,
+                default=defaults.get(CONF_ARRIVAL_ESTIMATE, DEFAULT_ARRIVAL_ESTIMATE),
+            ): bool,
         }
     )
 
@@ -148,6 +158,7 @@ class RainRadarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._location_mode: str = LOCATION_MODE_FIXED

@@ -6,7 +6,9 @@ Home Assistant custom integration that detects precipitation near your location 
 
 ## How it works
 
-Every 5 minutes the integration fetches the latest radar frame from RainViewer, downloads the relevant map tiles for your area, and scans each pixel inside your configured radius. Pixel colour is mapped to radar reflectivity (dBZ) to determine whether rain is present, how intense it is, and — over time — whether a storm cell is approaching.
+Every 5 minutes the integration checks whether RainViewer has published a new radar frame. If so, it downloads the map tiles for your area and scans each pixel inside your configured radius. Pixel colour is converted to radar reflectivity (dBZ) with RainViewer's official palette to determine whether rain is present and how intense it is. Optionally, it compares the latest frames to estimate when the rain will reach you.
+
+**Cautious by design:** with the default threshold (0 dBZ) even very weak echoes are reported, including some that may never reach the ground. For fewer alerts, raise the minimum intensity to 15–20 dBZ.
 
 ---
 
@@ -49,9 +51,10 @@ Future updates will appear directly in the HACS interface — click **Update** a
 | Latitude / Longitude | HA location | — | Fixed mode only |
 | Device tracker | — | — | Tracker mode only; must have GPS attributes |
 | Search radius | 50 km | 1–500 km | Circle around the position to scan |
-| Min intensity | 10 dBZ | 0–70 dBZ | Pixels below this threshold are ignored |
+| Min intensity | 0 dBZ | 0–70 dBZ | Pixels below this threshold are ignored |
+| Estimate rain arrival ![BETA](https://img.shields.io/badge/BETA-orange) | off | on/off | Adds the speed and ETA sensors (see below) |
 
-> **Intensity reference:** 10 dBZ ≈ drizzle · 30 dBZ ≈ moderate rain · 45 dBZ ≈ heavy rain
+> **Intensity reference:** 0–10 dBZ ≈ very weak echo, may not reach the ground · 15 dBZ ≈ drizzle · 30 dBZ ≈ moderate rain · 45 dBZ ≈ heavy rain
 
 All options can be changed later via **Configure** in the integration card without reinstalling.
 
@@ -59,33 +62,37 @@ All options can be changed later via **Configure** in the integration card witho
 
 ## Entities
 
-Each entry creates one device with six entities.
+Each entry creates one device with four entities, plus two when the arrival estimate is on.
 
 | Entity | Type | Unit | Description |
 |--------|------|------|-------------|
 | Rain detected | `binary_sensor` | on/off | ON when rain is found inside the radius |
 | Nearest precipitation | `sensor` | km | Distance to the closest rain pixel |
 | Nearest precipitation bearing | `sensor` | ° | Compass bearing to the closest rain (0° = N, 90° = E, …) |
-| Storm approach speed | `sensor` | km/h | Speed at which the storm is closing in (see below) |
-| Rain ETA | `sensor` | min | Estimated minutes until rain reaches your position |
+| Storm approach speed ![BETA](https://img.shields.io/badge/BETA-orange) | `sensor` | km/h | Speed of the rain heading towards you (arrival estimate only) |
+| Rain ETA ![BETA](https://img.shields.io/badge/BETA-orange) | `sensor` | min | Estimated minutes until rain reaches your position (arrival estimate only) |
 | Maximum intensity | `sensor` | dBZ | Highest reflectivity value found inside the radius |
 
-Sensors that have no meaningful value return **unknown**: the distance/bearing/intensity sensors when no rain is detected, and the approach/ETA sensors when no confirmed approach is in progress.
+Sensors that have no meaningful value return **unknown**: the distance/bearing/intensity sensors when no rain is detected, and the approach/ETA sensors when no rain is expected to reach you within the hour. If the radar image cannot be downloaded, all entities become **unavailable** instead of reporting dry weather.
 
 ---
 
-## Storm approach detection [BETA]
+## Rain arrival estimate ![BETA](https://img.shields.io/badge/BETA-orange)
 
-The approach speed and ETA sensors use a rolling window of the last **6 updates (~30 minutes)** to try detect whether a storm is genuinely closing in. A value is published only when **all four conditions** are met simultaneously:
+Off by default for new entries: enable it during setup or later via **Configure**. Turning it off removes the two sensors.
 
-1. At least **3 samples** are available in the window (15 minutes of data).
-2. The **distance trend is negative** — linear regression over the window confirms the storm is getting closer.
-3. The inferred speed is **≥ 1 km/h** — filters out sub-pixel jitter from the radar tile resolution.
-4. The **bearing is consistent** across samples (circular standard deviation < 30°) — this ensures the integration is tracking the *same storm cell*, not a new one that appeared from a different direction.
+The integration compares the last **4 radar frames (30 minutes)** to find how the whole rain area is moving, then checks whether that movement brings rain over your position within the next **60 minutes**. Past frames are already available from RainViewer, so an estimate is possible right after a restart.
 
-When rain disappears entirely, the history is cleared so stale bearings never bias a future detection.
+The ETA sensor shows **0** when rain is already overhead and **unknown** when no arrival is expected. Its attributes explain the result:
 
-> The ETA sensor shows **0** when rain is already overhead (distance = 0 km). It shows **unknown** when the storm is not approaching or there is not yet enough history.
+| Attribute | Meaning |
+|-----------|---------|
+| `status` | `arriving`, `not_arriving`, `rain_overhead`, `no_rain`, or `motion_uncertain` (the frames are missing or too different to tell) |
+| `rain_speed_kmh`, `rain_direction_deg` | How fast the rain moves and where it is heading |
+| `match_error` | 0 = the frames match perfectly; above 0.5 the estimate is discarded |
+| `radar_time` | Time of the radar frame in use |
+
+It assumes that rain keeps moving in a straight line without growing or fading, so it works best with well-defined fronts and is less reliable with scattered showers that form and dissolve on the spot. In a small test on real radar data, about 3 predictions out of 10 were wrong.
 
 ---
 
@@ -98,6 +105,8 @@ If the tracker is unavailable or has no GPS fix, the update is skipped and Home 
 ---
 
 ## Automation examples
+
+Entity IDs normally include the entry name (coordinates or tracker). Replace the shortened IDs below with your own.
 
 ### Alert when rain is approaching
 
@@ -119,7 +128,7 @@ automation:
           title: "Rain in {{ states('sensor.rain_radar_rain_eta') | int }} minutes"
           message: >
             Storm approaching from {{ states('sensor.rain_radar_nearest_precipitation_bearing') }}°
-            at {{ states('sensor.rain_radar_approach_speed') }} km/h,
+            at {{ states('sensor.rain_radar_storm_approach_speed') }} km/h,
             currently {{ states('sensor.rain_radar_nearest_precipitation') }} km away.
 ```
 
@@ -143,15 +152,20 @@ automation:
           message: >
             Rain detected {{ states('sensor.rain_radar_nearest_precipitation') }} km away
             (bearing {{ states('sensor.rain_radar_nearest_precipitation_bearing') }}°),
-            intensity {{ states('sensor.rain_radar_max_intensity') }} dBZ.
+            intensity {{ states('sensor.rain_radar_maximum_intensity') }} dBZ.
 ```
 
 ---
 
 ## Limitations
 
-- Radar data is updated by RainViewer roughly every 10 minutes; the 5-minute poll interval ensures you always have the latest available frame.
-- Pixel-to-dBZ colour mapping is approximate; the RainViewer palette is matched via nearest-colour lookup.
+- Radar data is updated by RainViewer roughly every 10 minutes; the integration checks every 5 minutes and downloads each radar tile only once.
 - At very small radii (< 5 km) the tile zoom may not have sufficient resolution to detect small cells.
-- The approach sensors need **15 minutes** of continuous rain detection before they can produce a value.
+- The arrival estimate is experimental: it can miss showers or announce rain that never arrives.
 - RainViewer coverage varies by region; areas without radar stations will show no data.
+
+---
+
+## Credits and terms of use
+
+Weather data by [RainViewer](https://www.rainviewer.com/). Its public API is free for personal and educational use and allows 100 requests per minute per IP address.

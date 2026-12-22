@@ -11,7 +11,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_RADIUS, DOMAIN
+from .const import ATTRIBUTION, CONF_RADIUS, DOMAIN
 from .coordinator import RainRadarCoordinator
 
 
@@ -31,6 +31,7 @@ class RainDetectedBinarySensor(
     """Binary sensor that is ON when rain is detected within the search radius."""
 
     _attr_device_class = BinarySensorDeviceClass.MOISTURE
+    _attr_attribution = ATTRIBUTION
     _attr_has_entity_name = True
     _attr_translation_key = "rain_detected"
 

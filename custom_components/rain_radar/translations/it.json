@@ -15,11 +15,13 @@
           "latitude": "Latitudine",
           "longitude": "Longitudine",
           "radius": "Raggio di ricerca (km)",
-          "min_intensity": "Soglia intensità minima (dBZ)"
+          "min_intensity": "Soglia intensità minima (dBZ)",
+          "arrival_estimate": "🧪 BETA – Stima l'arrivo della pioggia"
         },
         "data_description": {
           "radius": "Raggio in chilometri attorno alla posizione da scansionare (1–500).",
-          "min_intensity": "Segnala pioggia solo se la riflettività supera questo valore. 10 dBZ ≈ pioggerella, 30 dBZ ≈ pioggia moderata."
+          "min_intensity": "0 (predefinito) è volutamente prudente: segnala anche echi molto deboli, che potrebbero non arrivare al suolo. Alza a 15–20 dBZ per ricevere meno avvisi; 30 dBZ ≈ pioggia moderata.",
+          "arrival_estimate": "Aggiunge i sensori di velocità e arrivo previsto seguendo lo spostamento della pioggia. Sperimentale: meno affidabile con piogge sparse."
         }
       },
       "tracker": {
@@ -28,12 +30,14 @@
         "data": {
           "device_tracker": "Device tracker",
           "radius": "Raggio di ricerca (km)",
-          "min_intensity": "Soglia intensità minima (dBZ)"
+          "min_intensity": "Soglia intensità minima (dBZ)",
+          "arrival_estimate": "🧪 BETA – Stima l'arrivo della pioggia"
         },
         "data_description": {
           "device_tracker": "Il tracker deve avere gli attributi GPS (latitudine/longitudine).",
           "radius": "Raggio in chilometri attorno al dispositivo tracciato da scansionare (1–500).",
-          "min_intensity": "Segnala pioggia solo se la riflettività supera questo valore. 10 dBZ ≈ pioggerella, 30 dBZ ≈ pioggia moderata."
+          "min_intensity": "0 (predefinito) è volutamente prudente: segnala anche echi molto deboli, che potrebbero non arrivare al suolo. Alza a 15–20 dBZ per ricevere meno avvisi; 30 dBZ ≈ pioggia moderata.",
+          "arrival_estimate": "Aggiunge i sensori di velocità e arrivo previsto seguendo lo spostamento della pioggia. Sperimentale: meno affidabile con piogge sparse."
         }
       }
     },
@@ -57,7 +61,12 @@
           "longitude": "Longitudine",
           "device_tracker": "Device tracker",
           "radius": "Raggio di ricerca (km)",
-          "min_intensity": "Soglia intensità minima (dBZ)"
+          "min_intensity": "Soglia intensità minima (dBZ)",
+          "arrival_estimate": "🧪 BETA – Stima l'arrivo della pioggia"
+        },
+        "data_description": {
+          "min_intensity": "0 (predefinito) è volutamente prudente: segnala anche echi molto deboli, che potrebbero non arrivare al suolo. Alza a 15–20 dBZ per ricevere meno avvisi; 30 dBZ ≈ pioggia moderata.",
+          "arrival_estimate": "Aggiunge i sensori di velocità e arrivo previsto seguendo lo spostamento della pioggia. Sperimentale: meno affidabile con piogge sparse."
         }
       }
     }

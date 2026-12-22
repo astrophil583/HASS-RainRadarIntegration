@@ -2,46 +2,37 @@
 from __future__ import annotations
 
 import asyncio
-import colorsys
-import io
 import logging
-import math
-from collections import deque
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import aiohttp
+from PIL import Image
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from . import radar
 from .const import (
-    ALPHA_THRESHOLD,
-    APPROACH_HISTORY_MAXLEN,
-    APPROACH_HISTORY_MIN_POINTS,
-    DBZ_COLOR_REFERENCES,
-    MAX_BEARING_STD_DEG,
-    MIN_APPROACH_SPEED_KMH,
+    MAX_PARALLEL_DOWNLOADS,
+    MOTION_FRAMES,
     RAINVIEWER_API_URL,
-    TILE_SIZE,
     TILE_URL,
     UPDATE_INTERVAL_MINUTES,
-    ZOOM_MAX,
-    ZOOM_MIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-# Each history entry: (utc_datetime, distance_km, bearing_deg | None)
-_HistoryEntry = tuple  # (datetime, float, float | None)
+# Outcome of the arrival estimate, exposed as an attribute of the ETA sensor.
+STATUS_NO_RAIN = "no_rain"
+STATUS_OVERHEAD = "rain_overhead"
+STATUS_ARRIVING = "arriving"
+STATUS_NOT_ARRIVING = "not_arriving"
+STATUS_UNCERTAIN = "motion_uncertain"
 
-# Return type from _fetch_and_analyse:
-# (tile_ok, rain_found, nearest_dist_km, nearest_gx, nearest_gy, max_dbz)
-# tile_ok=False means the HTTP download failed (tile not in RainViewer cache at this zoom).
-# tile_ok=True, rain_found=False means the tile downloaded fine but had no rain pixels.
-_TileResult = tuple[bool, bool, float | None, float | None, float | None, float | None]
+_TileKey = tuple[str, int, int, int]  # (frame path, zoom, x, y)
 
 
 @dataclass
@@ -52,186 +43,15 @@ class RainRadarData:
     nearest_distance_km: float | None    # None when no rain detected
     nearest_bearing_deg: float | None    # degrees from N clockwise; None when no rain
     max_intensity_dbz: float | None      # None when no rain detected
-    approach_speed_kmh: float | None     # None = not approaching / insufficient data
-    eta_minutes: float | None            # None = same; 0.0 = rain already overhead
+    frame_time: datetime
+    # Arrival estimate — left empty when the option is off
+    approach_speed_kmh: float | None = None
+    eta_minutes: float | None = None     # 0.0 = rain already overhead
+    arrival_status: str | None = None
+    motion_speed_kmh: float | None = None
+    motion_direction_deg: float | None = None  # where the rain is heading
+    match_error: float | None = None
 
-
-# ---------------------------------------------------------------------------
-# Tile / projection helpers
-# ---------------------------------------------------------------------------
-
-def _calculate_zoom(lat: float, radius_km: float) -> int:
-    """Pick a zoom level so the radius spans roughly 60 pixels."""
-    lat_rad = math.radians(lat)
-    km_per_pixel_target = radius_km / 60.0
-    circumference_at_lat = 40_075.0 * math.cos(lat_rad)
-    zoom_float = math.log2(circumference_at_lat / (km_per_pixel_target * TILE_SIZE))
-    return max(ZOOM_MIN, min(ZOOM_MAX, round(zoom_float)))
-
-
-def _km_per_pixel(lat: float, zoom: int) -> float:
-    """Ground distance (km) per pixel at the given latitude and zoom level."""
-    return 40_075.0 * math.cos(math.radians(lat)) / (2 ** zoom * TILE_SIZE)
-
-
-def _lat_lon_to_global_pixel(lat: float, lon: float, zoom: int) -> tuple[float, float]:
-    """Convert lat/lon to fractional global pixel coordinates (origin = top-left)."""
-    n = 2 ** zoom * TILE_SIZE
-    gx = (lon + 180.0) / 360.0 * n
-    lat_rad = math.radians(lat)
-    gy = (1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n
-    return gx, gy
-
-
-def _global_pixel_to_lat_lon(gx: float, gy: float, zoom: int) -> tuple[float, float]:
-    """Inverse of _lat_lon_to_global_pixel."""
-    n = 2 ** zoom * TILE_SIZE
-    lon = gx / n * 360.0 - 180.0
-    lat = math.degrees(math.atan(math.sinh(math.pi * (1.0 - 2.0 * gy / n))))
-    return lat, lon
-
-
-def _geodetic_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Initial bearing from (lat1, lon1) to (lat2, lon2), degrees from N clockwise."""
-    φ1, φ2 = math.radians(lat1), math.radians(lat2)
-    Δλ = math.radians(lon2 - lon1)
-    x = math.sin(Δλ) * math.cos(φ2)
-    y = math.cos(φ1) * math.sin(φ2) - math.sin(φ1) * math.cos(φ2) * math.cos(Δλ)
-    return (math.degrees(math.atan2(x, y)) + 360.0) % 360.0
-
-
-def _tiles_in_bounding_box(
-    lat: float, lon: float, radius_km: float, zoom: int
-) -> list[tuple[int, int]]:
-    """Return all (tile_x, tile_y) pairs that overlap the bounding box of the circle."""
-    delta_lat = radius_km / 111.0
-    delta_lon = radius_km / (111.0 * math.cos(math.radians(lat)))
-
-    corners = [
-        (lat + delta_lat, lon - delta_lon),
-        (lat - delta_lat, lon + delta_lon),
-    ]
-    tile_coords = []
-    for clat, clon in corners:
-        clat = max(-85.0511, min(85.0511, clat))
-        n = 2 ** zoom
-        tx = int((clon + 180.0) / 360.0 * n)
-        lat_rad = math.radians(clat)
-        ty = int((1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n)
-        tile_coords.append((tx, ty))
-
-    min_tx = min(tile_coords[0][0], tile_coords[1][0])
-    max_tx = max(tile_coords[0][0], tile_coords[1][0])
-    min_ty = min(tile_coords[0][1], tile_coords[1][1])
-    max_ty = max(tile_coords[0][1], tile_coords[1][1])
-
-    return [
-        (tx, ty)
-        for tx in range(min_tx, max_tx + 1)
-        for ty in range(min_ty, max_ty + 1)
-    ]
-
-
-# ---------------------------------------------------------------------------
-# Color → dBZ
-# ---------------------------------------------------------------------------
-
-def _rgb_to_dbz(r: int, g: int, b: int) -> float:
-    """Estimate radar reflectivity (dBZ) from an RGBA pixel's RGB components."""
-    best_dbz = 0.0
-    best_dist = float("inf")
-    for ref_r, ref_g, ref_b, ref_dbz in DBZ_COLOR_REFERENCES:
-        dist = (r - ref_r) ** 2 + (g - ref_g) ** 2 + (b - ref_b) ** 2
-        if dist < best_dist:
-            best_dist = dist
-            best_dbz = float(ref_dbz)
-    _, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
-    if v < 0.15 or s < 0.15:
-        return 0.0
-    return best_dbz
-
-
-# ---------------------------------------------------------------------------
-# Approach trend helpers
-# ---------------------------------------------------------------------------
-
-def _linear_slope(xs: list[float], ys: list[float]) -> float | None:
-    """Least-squares slope of (xs, ys). Returns None if degenerate."""
-    n = len(xs)
-    if n < 2:
-        return None
-    sx = sum(xs)
-    sy = sum(ys)
-    sxy = sum(x * y for x, y in zip(xs, ys))
-    sx2 = sum(x * x for x in xs)
-    denom = n * sx2 - sx * sx
-    if abs(denom) < 1e-9:
-        return None
-    return (n * sxy - sx * sy) / denom
-
-
-def _circular_std_deg(bearings: list[float]) -> float:
-    """Circular standard deviation of bearing angles (degrees), handling wrap-around."""
-    if not bearings:
-        return 180.0
-    rads = [math.radians(b) for b in bearings]
-    sin_m = sum(math.sin(r) for r in rads) / len(rads)
-    cos_m = sum(math.cos(r) for r in rads) / len(rads)
-    R = math.sqrt(sin_m ** 2 + cos_m ** 2)
-    if R < 1e-9:
-        return 180.0
-    return math.degrees(math.sqrt(-2.0 * math.log(R)))
-
-
-def _compute_approach(
-    history: deque,
-    current_distance: float,
-) -> tuple[float | None, float | None]:
-    """Compute approach speed (km/h) and ETA (minutes).
-
-    Returns (None, None) unless ALL of the following hold:
-      1. ≥ APPROACH_HISTORY_MIN_POINTS samples in the window.
-      2. Linear slope of distances is negative (storm getting closer).
-      3. Inferred speed ≥ MIN_APPROACH_SPEED_KMH (not pixel-level noise).
-      4. Circular std-dev of bearings < MAX_BEARING_STD_DEG — ensures we are
-         tracking the *same* cell, not a new one from a different direction.
-    """
-    if len(history) < APPROACH_HISTORY_MIN_POINTS:
-        return None, None
-
-    t0 = history[0][0].timestamp()
-    xs = [(ts.timestamp() - t0) for ts, _, _ in history]
-    ys = [d for _, d, _ in history]
-
-    slope = _linear_slope(xs, ys)
-    if slope is None or slope >= 0:
-        return None, None
-
-    approach_speed_kmh = abs(slope) * 3600.0
-    if approach_speed_kmh < MIN_APPROACH_SPEED_KMH:
-        return None, None
-
-    bearings = [b for _, d, b in history if b is not None and d > 0.0]
-    if len(bearings) >= APPROACH_HISTORY_MIN_POINTS:
-        std = _circular_std_deg(bearings)
-        if std > MAX_BEARING_STD_DEG:
-            _LOGGER.debug(
-                "Approach trend rejected: bearing circular std=%.1f° > threshold %.1f°"
-                " — likely a different storm cell",
-                std, MAX_BEARING_STD_DEG,
-            )
-            return None, None
-
-    if current_distance == 0.0:
-        return round(approach_speed_kmh, 1), 0.0
-
-    eta_min = current_distance / abs(slope) / 60.0
-    return round(approach_speed_kmh, 1), round(eta_min, 0)
-
-
-# ---------------------------------------------------------------------------
-# Coordinator
-# ---------------------------------------------------------------------------
 
 class RainRadarCoordinator(DataUpdateCoordinator[RainRadarData]):
     """Fetch and analyse radar tiles every UPDATE_INTERVAL_MINUTES minutes."""
@@ -245,6 +65,7 @@ class RainRadarCoordinator(DataUpdateCoordinator[RainRadarData]):
         device_tracker_entity_id: str | None = None,
         radius_km: int,
         min_intensity_dbz: int,
+        arrival_estimate: bool,
     ) -> None:
         if device_tracker_entity_id:
             name = f"Rain Radar → {device_tracker_entity_id}"
@@ -262,13 +83,11 @@ class RainRadarCoordinator(DataUpdateCoordinator[RainRadarData]):
         self._device_tracker_entity_id = device_tracker_entity_id
         self.radius_km = radius_km
         self.min_intensity_dbz = min_intensity_dbz
+        self.arrival_estimate = arrival_estimate
 
-        self.latitude: float = latitude or 0.0
-        self.longitude: float = longitude or 0.0
-
-        self._distance_history: deque[_HistoryEntry] = deque(
-            maxlen=APPROACH_HISTORY_MAXLEN
-        )
+        # A published radar frame never changes, so each tile is downloaded once.
+        self._tiles: dict[_TileKey, Image.Image] = {}
+        self._motion: tuple[tuple, radar.Motion | None] | None = None
 
     # ------------------------------------------------------------------
     # Position resolution
@@ -294,247 +113,146 @@ class RainRadarCoordinator(DataUpdateCoordinator[RainRadarData]):
         return float(lat), float(lon)
 
     # ------------------------------------------------------------------
-    # Tile analysis (runs in executor thread — PIL / CPU)
+    # RainViewer requests
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _analyse_tile(
-        tile_bytes: bytes,
-        tile_x: int,
-        tile_y: int,
-        zoom: int,
-        cx_global: float,
-        cy_global: float,
-        radius_km: float,
-        kpp: float,
-        min_intensity_dbz: float,
-        radius_px: float,
-    ) -> tuple[bool, float | None, float | None, float | None, float | None]:
-        """Scan one tile PNG. Returns (rain_found, nearest_dist, gx, gy, max_dbz)."""
-        from PIL import Image  # noqa: PLC0415
+    async def _fetch_frames(self) -> list[dict]:
+        """Return the available radar frames, oldest first."""
+        session = async_get_clientsession(self.hass)
+        # Retry to survive "Network unreachable" blips that resolve in a few seconds.
+        last_err: Exception | None = None
+        for attempt in range(3):
+            if attempt:
+                await asyncio.sleep(3)
+            try:
+                async with asyncio.timeout(15):
+                    async with session.get(RAINVIEWER_API_URL) as resp:
+                        resp.raise_for_status()
+                        data = await resp.json(content_type=None)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+                last_err = err
+                _LOGGER.debug("API attempt %d/3 failed: %s", attempt + 1, err)
+                continue
+            frames = data.get("radar", {}).get("past", [])
+            if not frames:
+                raise UpdateFailed("RainViewer returned no radar frames")
+            return frames
+        raise UpdateFailed(f"Cannot reach RainViewer API: {last_err}") from last_err
 
-        img = Image.open(io.BytesIO(tile_bytes)).convert("RGBA")
-        pixels = img.load()
+    async def _load_tiles(self, keys: list[_TileKey]) -> list[_TileKey]:
+        """Download the tiles not in memory yet. Returns the ones that failed."""
+        session = async_get_clientsession(self.hass)
+        semaphore = asyncio.Semaphore(MAX_PARALLEL_DOWNLOADS)
 
-        tile_px_origin_x = tile_x * TILE_SIZE
-        tile_px_origin_y = tile_y * TILE_SIZE
+        async def load(key: _TileKey) -> None:
+            path, zoom, x, y = key
+            url = TILE_URL.format(path=path, zoom=zoom, x=x, y=y)
+            try:
+                async with semaphore, asyncio.timeout(10):
+                    async with session.get(url) as resp:
+                        resp.raise_for_status()
+                        png = await resp.read()
+                self._tiles[key] = await self.hass.async_add_executor_job(
+                    radar.decode_tile, png
+                )
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as err:
+                _LOGGER.debug("Tile %s failed: %s", url, err)
 
-        local_cx = cx_global - tile_px_origin_x
-        local_cy = cy_global - tile_px_origin_y
-
-        px_min = max(0, int(local_cx - radius_px) - 1)
-        px_max = min(TILE_SIZE - 1, int(local_cx + radius_px) + 1)
-        py_min = max(0, int(local_cy - radius_px) - 1)
-        py_max = min(TILE_SIZE - 1, int(local_cy + radius_px) + 1)
-
-        if px_min > px_max or py_min > py_max:
-            return False, None, None, None, None
-
-        rain_found = False
-        nearest_dist: float | None = None
-        nearest_gx: float | None = None
-        nearest_gy: float | None = None
-        max_dbz: float | None = None
-
-        for py in range(py_min, py_max + 1):
-            for px in range(px_min, px_max + 1):
-                gpx = tile_px_origin_x + px
-                gpy = tile_px_origin_y + py
-                dpx = gpx - cx_global
-                dpy = gpy - cy_global
-                dist_km = math.sqrt(dpx * dpx + dpy * dpy) * kpp
-                if dist_km < kpp:
-                    dist_km = 0.0
-                if dist_km > radius_km:
-                    continue
-
-                r, g, b, a = pixels[px, py]
-                if a < ALPHA_THRESHOLD:
-                    continue
-
-                dbz = _rgb_to_dbz(r, g, b)
-                if dbz < min_intensity_dbz:
-                    continue
-
-                rain_found = True
-                if nearest_dist is None or dist_km < nearest_dist:
-                    nearest_dist = dist_km
-                    nearest_gx = float(gpx)
-                    nearest_gy = float(gpy)
-                if max_dbz is None or dbz > max_dbz:
-                    max_dbz = dbz
-
-        return rain_found, nearest_dist, nearest_gx, nearest_gy, max_dbz
+        await asyncio.gather(*(load(key) for key in keys if key not in self._tiles))
+        return [key for key in keys if key not in self._tiles]
 
     # ------------------------------------------------------------------
     # Main update method
     # ------------------------------------------------------------------
 
     async def _async_update_data(self) -> RainRadarData:
-        """Fetch the latest radar tile(s) and analyse them."""
+        """Fetch the latest radar frame and analyse it."""
         lat, lon = self._resolve_position()
-        self.latitude = lat
-        self.longitude = lon
+        frames = (await self._fetch_frames())[-MOTION_FRAMES:]
+        path = frames[-1]["path"]
 
-        session = async_get_clientsession(self.hass)
+        zoom = radar.calculate_zoom(lat, self.radius_km)
+        kpp = radar.km_per_pixel(lat, zoom)
+        radius_px = self.radius_km / kpp
+        gx, gy = radar.lat_lon_to_global_pixel(lat, lon, zoom)
+        half_px = radius_px
+        if self.arrival_estimate:
+            half_px = max(half_px, radar.MIN_MOTION_HALF_WINDOW_PX)
+        tiles = radar.tiles_around(gx, gy, half_px, zoom)
 
-        # Fetch the weather-maps index — retry up to 3 times to survive transient
-        # "Network unreachable" blips that resolve within a few seconds.
-        last_err: Exception | None = None
-        maps_data: dict | None = None
-        for attempt in range(3):
-            try:
-                async with asyncio.timeout(15):
-                    async with session.get(RAINVIEWER_API_URL) as resp:
-                        resp.raise_for_status()
-                        maps_data = await resp.json(content_type=None)
-                break  # success — exit retry loop
-            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-                last_err = err
-                if attempt < 2:
-                    _LOGGER.debug(
-                        "API attempt %d/3 failed (%s), retrying in 3 s…", attempt + 1, err
-                    )
-                    await asyncio.sleep(3)
-        if maps_data is None:
-            raise UpdateFailed(f"Cannot reach RainViewer API: {last_err}") from last_err
+        def keys_for(frame_path: str) -> dict[tuple[int, int], _TileKey]:
+            return {(x, y): (frame_path, zoom, x % 2**zoom, y) for x, y in tiles}
 
-        past_frames: list[dict] = maps_data.get("radar", {}).get("past", [])
-        if not past_frames:
-            raise UpdateFailed("RainViewer returned no radar frames")
-
-        radar_path: str = past_frames[-1]["path"]
-        _LOGGER.debug("Using radar frame: %s", radar_path)
-
-        # ------------------------------------------------------------------
-        # Tile fetch helper — returns (tile_ok, rain_found, dist, gx, gy, dbz)
-        # tile_ok=False means the HTTP download failed (non-200 or network error).
-        # ------------------------------------------------------------------
-        async def _fetch_and_analyse(
-            tile_x: int, tile_y: int, zoom: int,
-            cx_global: float, cy_global: float, kpp: float, radius_px: float,
-        ) -> _TileResult:
-            url = TILE_URL.format(path=radar_path, zoom=zoom, x=tile_x, y=tile_y)
-            try:
-                async with asyncio.timeout(10):
-                    async with session.get(url) as resp:
-                        if resp.status != 200:
-                            _LOGGER.warning(
-                                "Tile %d/%d HTTP %d at zoom=%d — not in RainViewer cache",
-                                tile_x, tile_y, resp.status, zoom,
-                            )
-                            return False, False, None, None, None, None
-                        tile_bytes = await resp.read()
-            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-                _LOGGER.warning(
-                    "Tile %d/%d download error at zoom=%d: %s",
-                    tile_x, tile_y, zoom, err,
-                )
-                return False, False, None, None, None, None
-
-            rain_found, dist, gx, gy, dbz = await self.hass.async_add_executor_job(
-                self._analyse_tile,
-                tile_bytes, tile_x, tile_y, zoom,
-                cx_global, cy_global,
-                self.radius_km, kpp,
-                float(self.min_intensity_dbz), radius_px,
-            )
-            return True, rain_found, dist, gx, gy, dbz
-
-        # ------------------------------------------------------------------
-        # Zoom fallback loop:
-        # Start at the ideal zoom level. If ALL tiles fail (not in cache),
-        # step down one zoom level and retry — until ZOOM_MIN is reached.
-        # ------------------------------------------------------------------
-        zoom = _calculate_zoom(lat, self.radius_km)
-        results: list[_TileResult] = []
-
-        for try_zoom in range(zoom, ZOOM_MIN - 1, -1):
-            kpp = _km_per_pixel(lat, try_zoom)
-            radius_px = self.radius_km / kpp
-            cx_global, cy_global = _lat_lon_to_global_pixel(lat, lon, try_zoom)
-            tiles = _tiles_in_bounding_box(lat, lon, self.radius_km, try_zoom)
-
-            _LOGGER.debug(
-                "zoom=%d  kpp=%.3f km/px  radius_px=%.1f  tiles=%d",
-                try_zoom, kpp, radius_px, len(tiles),
+        def mosaic_for(frame_path: str) -> radar.Mosaic:
+            blank = Image.new("L", (radar.TILE_SIZE, radar.TILE_SIZE))
+            return radar.build_mosaic(
+                {
+                    xy: self._tiles.get(key, blank)
+                    for xy, key in keys_for(frame_path).items()
+                }
             )
 
-            results = await asyncio.gather(
-                *[
-                    _fetch_and_analyse(tx, ty, try_zoom, cx_global, cy_global, kpp, radius_px)
-                    for tx, ty in tiles
-                ]
-            )
+        # Forget frames that are no longer needed and areas the tracker has left.
+        wanted = {key for frame in frames for key in keys_for(frame["path"]).values()}
+        self._tiles = {k: v for k, v in self._tiles.items() if k in wanted}
 
-            tiles_ok = sum(1 for tile_ok, *_ in results if tile_ok)
-            if tiles_ok > 0:
-                zoom = try_zoom
-                break
+        missing = await self._load_tiles(list(keys_for(path).values()))
+        if len(missing) == len(tiles):
+            raise UpdateFailed("Cannot download the radar image from RainViewer")
 
-            if try_zoom > ZOOM_MIN:
-                _LOGGER.warning(
-                    "All %d tile(s) unavailable at zoom=%d, retrying at zoom=%d",
-                    len(tiles), try_zoom, try_zoom - 1,
-                )
-            else:
-                _LOGGER.warning("All tiles unavailable even at minimum zoom=%d", ZOOM_MIN)
+        mosaic = mosaic_for(path)
+        scan = await self.hass.async_add_executor_job(
+            radar.scan, mosaic, gx, gy, radius_px, kpp, self.min_intensity_dbz
+        )
+        if missing and not scan.is_raining:
+            # The rain could be in the missing part: do not claim it is dry.
+            raise UpdateFailed("The radar image from RainViewer is incomplete")
 
-        # ------------------------------------------------------------------
-        # Merge results from all tiles
-        # ------------------------------------------------------------------
-        is_raining = False
-        nearest_dist: float | None = None
-        nearest_gx: float | None = None
-        nearest_gy: float | None = None
-        max_dbz: float | None = None
+        data = RainRadarData(
+            is_raining=scan.is_raining,
+            nearest_distance_km=scan.nearest_km,
+            nearest_bearing_deg=scan.bearing_deg,
+            max_intensity_dbz=scan.max_dbz,
+            frame_time=datetime.fromtimestamp(frames[-1]["time"], timezone.utc),
+        )
+        if not self.arrival_estimate:
+            return data
+        if not scan.is_raining:
+            data.arrival_status = STATUS_NO_RAIN
+            return data
 
-        for tile_ok, rain_found, dist, rgx, rgy, dbz in results:
-            if not tile_ok or not rain_found:
-                continue
-            is_raining = True
-            if dist is not None and (nearest_dist is None or dist < nearest_dist):
-                nearest_dist = dist
-                nearest_gx = rgx
-                nearest_gy = rgy
-            if dbz is not None and (max_dbz is None or dbz > max_dbz):
-                max_dbz = dbz
-
-        # Geodetic bearing to nearest rain pixel
-        bearing: float | None = None
-        if nearest_gx is not None and nearest_gy is not None:
-            rain_lat, rain_lon = _global_pixel_to_lat_lon(nearest_gx, nearest_gy, zoom)
-            bearing = _geodetic_bearing(lat, lon, rain_lat, rain_lon)
-
-        # Update rolling approach history
-        if nearest_dist is not None:
-            self._distance_history.append((dt_util.utcnow(), nearest_dist, bearing))
+        # ---- Arrival estimate -------------------------------------------
+        motion_key = (path, zoom, tuple(tiles), int(gx) // 32, int(gy) // 32)
+        if self._motion is not None and self._motion[0] == motion_key:
+            motion = self._motion[1]
+        elif await self._load_tiles(list(wanted)):
+            motion = None  # incomplete history: try again at the next update
         else:
-            if self._distance_history:
-                _LOGGER.debug("Rain gone — clearing approach history")
-            self._distance_history.clear()
+            history = [(frame["time"], mosaic_for(frame["path"])) for frame in frames]
+            motion = await self.hass.async_add_executor_job(
+                radar.estimate_motion, history, gx, gy, radius_px, kpp
+            )
+            self._motion = (motion_key, motion)
 
-        # Compute approach trend
-        approach_speed, eta_min = _compute_approach(
-            self._distance_history,
-            nearest_dist if nearest_dist is not None else 0.0,
-        )
+        if motion is not None:
+            data.motion_speed_kmh = round(motion.speed_kmh(kpp), 1)
+            data.motion_direction_deg = round(motion.direction_deg)
+            data.match_error = round(motion.match_error, 2)
 
-        _LOGGER.debug(
-            "Scan complete: raining=%s  nearest=%.1f km  bearing=%.0f°  "
-            "max=%.0f dBZ  approach=%.1f km/h  eta=%.0f min",
-            is_raining,
-            nearest_dist if nearest_dist is not None else -1,
-            bearing if bearing is not None else -1,
-            max_dbz if max_dbz is not None else -1,
-            approach_speed if approach_speed is not None else -1,
-            eta_min if eta_min is not None else -1,
-        )
-        return RainRadarData(
-            is_raining=is_raining,
-            nearest_distance_km=nearest_dist,
-            nearest_bearing_deg=bearing,
-            max_intensity_dbz=max_dbz,
-            approach_speed_kmh=approach_speed,
-            eta_minutes=eta_min,
-        )
+        if scan.nearest_km == 0.0:
+            data.arrival_status = STATUS_OVERHEAD
+            data.eta_minutes = 0.0
+        elif motion is None:
+            data.arrival_status = STATUS_UNCERTAIN
+        else:
+            age = (dt_util.utcnow() - data.frame_time).total_seconds()
+            data.eta_minutes = await self.hass.async_add_executor_job(
+                radar.estimate_arrival,
+                mosaic, motion, gx, gy, radius_px, self.min_intensity_dbz, age,
+            )
+            data.arrival_status = (
+                STATUS_NOT_ARRIVING if data.eta_minutes is None else STATUS_ARRIVING
+            )
+        if data.eta_minutes is not None:
+            data.approach_speed_kmh = data.motion_speed_kmh
+        return data

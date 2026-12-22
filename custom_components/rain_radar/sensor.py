@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -13,11 +13,12 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfLength, UnitOfSpeed, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_RADIUS, DOMAIN
+from .const import ATTRIBUTION, CONF_RADIUS, DOMAIN
 from .coordinator import RainRadarCoordinator, RainRadarData
 
 
@@ -26,6 +27,8 @@ class RainRadarSensorDescription(SensorEntityDescription):
     """Extends SensorEntityDescription with a value accessor."""
 
     value_fn: Callable[[RainRadarData], float | None]
+    attributes_fn: Callable[[RainRadarData], dict[str, Any]] | None = None
+    arrival_estimate: bool = False  # created only when the beta option is on
 
 
 SENSOR_DESCRIPTIONS: tuple[RainRadarSensorDescription, ...] = (
@@ -56,7 +59,8 @@ SENSOR_DESCRIPTIONS: tuple[RainRadarSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfSpeed.KILOMETERS_PER_HOUR,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
-        # None when storm is not approaching or data is insufficient
+        arrival_estimate=True,
+        # Speed of the rain area; None when it is not heading here
         value_fn=lambda data: data.approach_speed_kmh,
     ),
     RainRadarSensorDescription(
@@ -66,8 +70,16 @@ SENSOR_DESCRIPTIONS: tuple[RainRadarSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.MINUTES,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-        # None when not approaching; 0 when rain is already overhead
+        arrival_estimate=True,
+        # None when not arriving within an hour; 0 when rain is already overhead
         value_fn=lambda data: data.eta_minutes,
+        attributes_fn=lambda data: {
+            "status": data.arrival_status,
+            "rain_speed_kmh": data.motion_speed_kmh,
+            "rain_direction_deg": data.motion_direction_deg,
+            "match_error": data.match_error,
+            "radar_time": data.frame_time.isoformat(),
+        },
     ),
     RainRadarSensorDescription(
         key="max_intensity",
@@ -87,11 +99,25 @@ async def async_setup_entry(
 ) -> None:
     """Set up Rain Radar sensors from a config entry."""
     coordinator: RainRadarCoordinator = hass.data[DOMAIN][entry.entry_id]
+    descriptions = [
+        description
+        for description in SENSOR_DESCRIPTIONS
+        if coordinator.arrival_estimate or not description.arrival_estimate
+    ]
+
+    # Remove the arrival sensors left behind when the option is switched off.
+    registry = er.async_get(hass)
+    for description in SENSOR_DESCRIPTIONS:
+        if description not in descriptions and (
+            entity_id := registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_{description.key}"
+            )
+        ):
+            registry.async_remove(entity_id)
+
     async_add_entities(
-        [
-            RainRadarSensor(coordinator, entry, description)
-            for description in SENSOR_DESCRIPTIONS
-        ]
+        RainRadarSensor(coordinator, entry, description)
+        for description in descriptions
     )
 
 
@@ -99,6 +125,7 @@ class RainRadarSensor(CoordinatorEntity[RainRadarCoordinator], SensorEntity):
     """A sensor that reports a single numeric value from the radar scan."""
 
     entity_description: RainRadarSensorDescription
+    _attr_attribution = ATTRIBUTION
     _attr_has_entity_name = True
 
     def __init__(
@@ -125,3 +152,10 @@ class RainRadarSensor(CoordinatorEntity[RainRadarCoordinator], SensorEntity):
         if self.coordinator.data is None:
             return None
         return self.entity_description.value_fn(self.coordinator.data)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the details behind the arrival estimate."""
+        if self.coordinator.data is None or not self.entity_description.attributes_fn:
+            return None
+        return self.entity_description.attributes_fn(self.coordinator.data)

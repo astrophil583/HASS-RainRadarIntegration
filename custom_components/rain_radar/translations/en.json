@@ -15,11 +15,13 @@
           "latitude": "Latitude",
           "longitude": "Longitude",
           "radius": "Search radius (km)",
-          "min_intensity": "Minimum intensity threshold (dBZ)"
+          "min_intensity": "Minimum intensity threshold (dBZ)",
+          "arrival_estimate": "🧪 BETA – Estimate rain arrival"
         },
         "data_description": {
           "radius": "Radius in kilometres around the position to scan for precipitation (1–500).",
-          "min_intensity": "Only report rain when reflectivity exceeds this value. 10 dBZ ≈ drizzle, 30 dBZ ≈ moderate rain."
+          "min_intensity": "0 (default) is deliberately cautious: very weak echoes are reported too, even if they may not reach the ground. Raise to 15–20 dBZ for fewer alerts; 30 dBZ ≈ moderate rain.",
+          "arrival_estimate": "Adds the speed and ETA sensors by tracking how the rain moves. Experimental: less reliable with scattered showers."
         }
       },
       "tracker": {
@@ -28,12 +30,14 @@
         "data": {
           "device_tracker": "Device tracker",
           "radius": "Search radius (km)",
-          "min_intensity": "Minimum intensity threshold (dBZ)"
+          "min_intensity": "Minimum intensity threshold (dBZ)",
+          "arrival_estimate": "🧪 BETA – Estimate rain arrival"
         },
         "data_description": {
           "device_tracker": "The tracker must have GPS attributes (latitude/longitude).",
           "radius": "Radius in kilometres around the tracked device to scan for precipitation (1–500).",
-          "min_intensity": "Only report rain when reflectivity exceeds this value. 10 dBZ ≈ drizzle, 30 dBZ ≈ moderate rain."
+          "min_intensity": "0 (default) is deliberately cautious: very weak echoes are reported too, even if they may not reach the ground. Raise to 15–20 dBZ for fewer alerts; 30 dBZ ≈ moderate rain.",
+          "arrival_estimate": "Adds the speed and ETA sensors by tracking how the rain moves. Experimental: less reliable with scattered showers."
         }
       }
     },
@@ -57,7 +61,12 @@
           "longitude": "Longitude",
           "device_tracker": "Device tracker",
           "radius": "Search radius (km)",
-          "min_intensity": "Minimum intensity threshold (dBZ)"
+          "min_intensity": "Minimum intensity threshold (dBZ)",
+          "arrival_estimate": "🧪 BETA – Estimate rain arrival"
+        },
+        "data_description": {
+          "min_intensity": "0 (default) is deliberately cautious: very weak echoes are reported too, even if they may not reach the ground. Raise to 15–20 dBZ for fewer alerts; 30 dBZ ≈ moderate rain.",
+          "arrival_estimate": "Adds the speed and ETA sensors by tracking how the rain moves. Experimental: less reliable with scattered showers."
         }
       }
     }
